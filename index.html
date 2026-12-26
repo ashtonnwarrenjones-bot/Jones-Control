@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jones Control">
+<meta name="theme-color" content="#0f1630">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Jones Control</title>
+<style>
+  :root { --bg:#0b1024; --card:#151c3a; --card2:#1d2650; --ink:#eef2ff; --dim:#a9b3d6; --accent:#7aa2ff; --good:#4ade80; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, sans-serif; background:radial-gradient(1200px 600px at 20% -10%, #1f2a66 0%, var(--bg) 55%); color:var(--ink); min-height:100vh;
+         padding: calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  h1 { font-size:28px; margin:0 0 4px; letter-spacing:-.02em }
+  .sub { color:var(--dim); margin:0 0 18px; font-size:14px }
+  .card { background:linear-gradient(180deg,var(--card2),var(--card)); border:1px solid #2a3570; border-radius:22px; padding:18px; margin-bottom:16px; box-shadow:0 10px 30px rgba(0,0,0,.25) }
+  .row { display:flex; align-items:center; gap:10px }
+  .between { justify-content:space-between }
+  .tvname { font-size:21px; font-weight:700 }
+  .pill { font-size:12px; padding:4px 10px; border-radius:999px; background:#26306a; color:var(--dim) }
+  .pill.live { background:rgba(74,222,128,.15); color:var(--good) }
+  .pill.lock { background:rgba(248,113,113,.15); color:var(--bad) }
+  .big { font-size:40px; font-weight:800; letter-spacing:-.03em; margin:10px 0 0 }
+  .meter { height:10px; background:#0e1430; border-radius:999px; overflow:hidden; margin:10px 0 4px }
+  .meter > div { height:100%; background:linear-gradient(90deg,var(--good),var(--warn)); border-radius:999px; transition:width .4s }
+  .muted { color:var(--dim); font-size:14px }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:14px }
+  button { font:inherit; color:var(--ink); background:#2a3570; border:0; border-radius:16px; padding:14px 8px; font-weight:600 }
+  button:active { transform:scale(.97); background:#34408a }
+  button.primary { background:var(--accent); color:#0b1024 }
+  button.danger { background:rgba(248,113,113,.2); color:#ffb4b4 }
+  button.ok { background:rgba(74,222,128,.18); color:#a7f3c0 }
+  .wide { grid-column:span 3 }
+  .section { margin-top:18px; font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim) }
+  .times { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px }
+  label.field { background:#0e1430; border-radius:14px; padding:10px 12px; display:block }
+  label.field span { display:block; font-size:12px; color:var(--dim) }
+  input[type=time], input[type=number] { width:100%; background:transparent; border:0; color:var(--ink); font:inherit; font-size:20px; font-weight:700; padding:2px 0 }
+  .apps { margin-top:8px }
+  .app { display:flex; align-items:center; justify-content:space-between; padding:10px 2px; border-bottom:1px solid #222b5c }
+  .app:last-child { border-bottom:0 }
+  .switch { width:52px; height:30px; border-radius:999px; background:#34408a; position:relative; border:0; padding:0 }
+  .switch::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; transition:left .2s }
+  .switch.on { background:var(--bad) }
+  .switch.on::after { left:25px }
+  .feed div { padding:8px 0; border-bottom:1px solid #222b5c; font-size:14px }
+  .feed div:last-child { border-bottom:0 }
+  .toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 24px); transform:translateX(-50%); background:#fff; color:#0b1024; padding:10px 16px; border-radius:999px; font-weight:600; opacity:0; transition:opacity .25s; pointer-events:none }
+  .toast.show { opacity:1 }
+  details summary { cursor:pointer; color:var(--dim); margin-top:14px }
+  .empty { text-align:center; padding:30px 10px }
+  textarea { width:100%; background:#0e1430; color:var(--ink); border:0; border-radius:12px; padding:10px; font:inherit; min-height:70px }
+</style>
+</head>
+<body>
+<h1>Jones Control</h1>
+<p class="sub" id="subtitle">Your family TVs</p>
+<div id="tvs"></div>
+<div class="card" id="addCard">
+  <details>
+    <summary>Add a TV by code</summary>
+    <p class="muted">On the TV open Settings → Kids mode and scan the QR code with your phone camera. Or paste the link here:</p>
+    <textarea id="addText" placeholder="https://…#add=…"></textarea>
+    <button class="primary" style="width:100%;margin-top:8px" onclick="addFromText()">Add TV</button>
+  </details>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const NTFY = "https://ntfy.sh";
+const store = {
+  get tvs() { try { return JSON.parse(localStorage.getItem("tvs") || "[]"); } catch { return []; } },
+  set tvs(v) { localStorage.setItem("tvs", JSON.stringify(v)); }
+};
+const state = {};   // name -> last state
+const alerts = {};  // name -> recent alerts
+
+function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+
+function addTv(obj) {
+  if (!obj || !obj.cmd || !obj.state) return toast("That code didn't work");
+  const tvs = store.tvs.filter(t => t.cmd !== obj.cmd);
+  tvs.push(obj); store.tvs = tvs; toast(`Added ${obj.name}`); render(); refreshAll();
+}
+function decodeAdd(s) {
+  const m = s.match(/#add=([A-Za-z0-9_\-=]+)/); if (!m) return null;
+  try { return JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch { return null; }
+}
+function addFromText() { addTv(decodeAdd(document.getElementById("addText").value)); document.getElementById("addText").value = ""; }
+
+async function send(tv, cmd, msg) {
+  try {
+    const r = await fetch(`${NTFY}/${tv.cmd}`, { method: "POST", body: cmd });
+    if (!r.ok) throw 0;
+    toast(msg || "Sent");
+    setTimeout(() => refresh(tv), 2500);
+  } catch { toast("Couldn't reach the TV service"); }
+}
+
+async function lastMessages(topic, since = "12h") {
+  const r = await fetch(`${NTFY}/${topic}/json?poll=1&since=${since}`);
+  const text = await r.text();
+  return text.trim().split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.event === "message");
+}
+
+async function refresh(tv) {
+  try {
+    const msgs = await lastMessages(tv.state);
+    const last = msgs.reverse().find(m => { try { JSON.parse(m.message); return true; } catch { return false; } });
+    if (last) state[tv.name] = JSON.parse(last.message);
+  } catch {}
+  try { if (tv.alerts) alerts[tv.name] = (await lastMessages(tv.alerts, "24h")).slice(-6).reverse(); } catch {}
+  render();
+}
+function refreshAll() { store.tvs.forEach(refresh); }
+
+function fmtTime(hhmm) { if (!hhmm) return "–"; const [h, m] = hhmm.split(":").map(Number); const ap = h >= 12 ? "PM" : "AM"; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${ap}`; }
+function fmtMin(n) { return n >= 60 ? `${Math.floor(n / 60)}h ${n % 60}m` : `${n}m`; }
+function ago(ts) { const s = Math.round((Date.now() - ts) / 1000); if (s < 90) return "just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`; return `${Math.round(s / 3600)} h ago`; }
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function render() {
+  const tvs = store.tvs, box = document.getElementById("tvs");
+  if (!tvs.length) { box.innerHTML = `<div class="card empty"><div style="font-size:42px">📺</div><p><b>No TVs yet</b></p><p class="muted">On the kids' TV open <b>Settings → Kids mode</b> and scan the QR code with your phone camera.</p></div>`; return; }
+  box.innerHTML = tvs.map((tv, i) => {
+    const s = state[tv.name];
+    if (!s) return `<div class="card"><div class="row between"><div class="tvname">${esc(tv.name)}</div><span class="pill">connecting…</span></div><p class="muted">Waiting for the TV to check in. Make sure it's on.</p></div>`;
+    const total = s.limitMin + s.extraMin, pct = Math.min(100, Math.round(100 * s.usedMin / Math.max(1, total)));
+    const lockText = { bedtime: "🌙 Bedtime", parent: "🔒 Locked", screentime: "⏳ Time's up" }[s.lock];
+    const live = Date.now() - s.ts < 7 * 60 * 1000;
+    const apps = (s.apps || []).slice().sort((a, b) => (b.blocked - a.blocked) || a.label.localeCompare(b.label));
+    const feed = (alerts[tv.name] || []).map(a => `<div>${esc(a.title || a.message)} <span class="muted">· ${ago(a.time * 1000)}</span></div>`).join("") || `<div class="muted">No alerts today</div>`;
+    return `<div class="card">
+      <div class="row between"><div class="tvname">${esc(tv.name)}</div>
+        <span class="pill ${lockText ? "lock" : live ? "live" : ""}">${lockText || (live ? "● On" : "Off · " + ago(s.ts))}</span></div>
+      <div class="big">${fmtMin(s.leftMin)} <span class="muted" style="font-size:16px;font-weight:500">left today</span></div>
+      <div class="meter"><div style="width:${pct}%"></div></div>
+      <div class="muted">${fmtMin(s.usedMin)} used of ${fmtMin(total)}${s.extraMin ? ` (incl. +${s.extraMin} extra)` : ""}${s.current ? ` · watching <b>${esc(s.current)}</b>` : ""}</div>
+      <div class="grid">
+        <button onclick='send(store.tvs[${i}],"+15","Added 15 min")'>+15 min</button>
+        <button onclick='send(store.tvs[${i}],"+30","Added 30 min")'>+30 min</button>
+        <button onclick='send(store.tvs[${i}],"+60","Added 1 hour")'>+1 hour</button>
+        <button class="danger" onclick='send(store.tvs[${i}],"lock","Locked")'>🔒 Lock now</button>
+        <button class="ok" onclick='send(store.tvs[${i}],"unlock 60","Unlocked for 1 hour")'>🔓 Unlock 1h</button>
+        <button onclick='refresh(store.tvs[${i}]);toast("Refreshed")'>↻ Refresh</button>
+      </div>
+      <div class="section">Schedule</div>
+      <div class="times">
+        <label class="field"><span>🌙 Bedtime</span><input type="time" value="${s.bedtime}" onchange='send(store.tvs[${i}],"bedtime "+this.value,"Bedtime set to "+fmtTime(this.value))'></label>
+        <label class="field"><span>☀️ Wake</span><input type="time" value="${s.wake}" onchange='send(store.tvs[${i}],"wake "+this.value,"Wake set to "+fmtTime(this.value))'></label>
+        <label class="field" style="grid-column:span 2"><span>⏳ Daily screen time (minutes)</span><input type="number" inputmode="numeric" min="0" max="1440" step="15" value="${s.limitMin}" onchange='send(store.tvs[${i}],"screentime "+this.value,"Screen time set to "+fmtMin(+this.value))'></label>
+      </div>
+      <div class="section">Apps · red = locked</div>
+      <div class="apps">${apps.map(a => `<div class="app"><span>${esc(a.label)}</span><button class="switch ${a.blocked ? "on" : ""}" aria-label="lock ${esc(a.label)}" onclick='send(store.tvs[${i}],"${a.blocked ? "allow" : "block"} ${a.pkg}","${a.blocked ? "Allowed" : "Locked"} ${esc(a.label).replace(/'/g, "")}")'></button></div>`).join("")}</div>
+      <div class="section">Recent</div>
+      <div class="feed">${feed}</div>
+      <details><summary>Remove this TV from the app</summary><button class="danger" style="width:100%;margin-top:8px" onclick='removeTv(${i})'>Remove ${esc(tv.name)}</button></details>
+    </div>`;
+  }).join("");
+}
+function removeTv(i) { const t = store.tvs; t.splice(i, 1); store.tvs = t; render(); }
+
+// Added from a TV's QR code?
+const fromLink = decodeAdd(location.hash);
+if (fromLink) { addTv(fromLink); history.replaceState(null, "", location.pathname); }
+render(); refreshAll();
+setInterval(refreshAll, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
